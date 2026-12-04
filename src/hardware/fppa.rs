@@ -51,7 +51,7 @@ impl Default for FppaDeviceConfig {
     }
 }
 
-/// Represents the operational state of an FPPA device.
+/// Represents the operational lifecycle of an FPPA device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FppaDeviceState {
     /// The device has been created but not initialized.
@@ -63,7 +63,13 @@ pub enum FppaDeviceState {
     /// Hardware initialization has completed successfully.
     Ready,
 
-    /// Hardware initialization has failed.
+    /// Device resources are being released.
+    ShuttingDown,
+
+    /// Device shutdown has completed.
+    Shutdown,
+
+    /// Initialization or resource management has failed.
     Failed,
 }
 
