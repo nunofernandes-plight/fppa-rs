@@ -100,21 +100,41 @@ impl FppaDevice {
     }
 
     /// Returns the current device state.
-    pub fn state(&self) -> FppaDeviceState {
-        self.state
-    }
-
-    /// Changes the device state after validating the transition.
+     /// Changes the device state after validating the transition.
     pub(crate) fn transition_to(
         &mut self,
         next_state: FppaDeviceState,
     ) -> FppaResult<()> {
         let valid_transition = matches!(
             (self.state, next_state),
-            (FppaDeviceState::Uninitialized, FppaDeviceState::Initializing)
-                | (FppaDeviceState::Initializing, FppaDeviceState::Ready)
-                | (FppaDeviceState::Initializing, FppaDeviceState::Failed)
-                | (FppaDeviceState::Failed, FppaDeviceState::Initializing)
+            (
+                FppaDeviceState::Uninitialized,
+                FppaDeviceState::Initializing
+            )
+                | (
+                    FppaDeviceState::Initializing,
+                    FppaDeviceState::Ready
+                )
+                | (
+                    FppaDeviceState::Initializing,
+                    FppaDeviceState::Failed
+                )
+                | (
+                    FppaDeviceState::Ready,
+                    FppaDeviceState::ShuttingDown
+                )
+                | (
+                    FppaDeviceState::Failed,
+                    FppaDeviceState::ShuttingDown
+                )
+                | (
+                    FppaDeviceState::ShuttingDown,
+                    FppaDeviceState::Shutdown
+                )
+                | (
+                    FppaDeviceState::ShuttingDown,
+                    FppaDeviceState::Failed
+                )
         );
 
         if !valid_transition {
@@ -128,7 +148,6 @@ impl FppaDevice {
 
         Ok(())
     }
-}
 
 #[cfg(test)]
 mod tests {
