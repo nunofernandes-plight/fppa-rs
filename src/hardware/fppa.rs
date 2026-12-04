@@ -100,7 +100,11 @@ impl FppaDevice {
     }
 
     /// Returns the current device state.
-     /// Changes the device state after validating the transition.
+    pub fn state(&self) -> FppaDeviceState {
+        self.state
+    }
+
+    /// Changes the device state after validating the transition.
     pub(crate) fn transition_to(
         &mut self,
         next_state: FppaDeviceState,
@@ -148,6 +152,7 @@ impl FppaDevice {
 
         Ok(())
     }
+}
 
 #[cfg(test)]
 mod tests {
@@ -410,9 +415,5 @@ mod tests {
             FppaDeviceState::Shutdown
         );
     }
-
-    
-
-    
-
+}
 
