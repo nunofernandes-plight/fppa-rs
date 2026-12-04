@@ -10,3 +10,10 @@ pub mod hardware;
 pub mod iommu;
 pub mod mmio;
 pub mod vfio;
+
+// Public FPPA hardware API.
+pub use hardware::fppa::{
+    FppaDevice,
+    FppaDeviceConfig,
+    FppaDeviceState,
+};
