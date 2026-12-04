@@ -243,7 +243,7 @@ mod tests {
     }
 
     #[test]
-    fn device_allows_valid_initialization_transitions() {
+    fn device_allows_valid_initialization_and_shutdown_transitions() {
         let mut device = FppaDevice::new();
 
         device
@@ -263,12 +263,88 @@ mod tests {
             device.state(),
             FppaDeviceState::Ready
         );
+
+        device
+            .transition_to(FppaDeviceState::ShuttingDown)
+            .unwrap();
+
+        assert_eq!(
+            device.state(),
+            FppaDeviceState::ShuttingDown
+        );
+
+        device
+            .transition_to(FppaDeviceState::Shutdown)
+            .unwrap();
+
+        assert_eq!(
+            device.state(),
+            FppaDeviceState::Shutdown
+        );
     }
 
     #[test]
-    fn device_rejects_invalid_transition_without_changing_state() {
+    fn device_allows_failed_initialization_cleanup() {
         let mut device = FppaDevice::new();
 
+        device
+            .transition_to(FppaDeviceState::Initializing)
+            .unwrap();
+
+        device
+            .transition_to(FppaDeviceState::Failed)
+            .unwrap();
+
+        assert_eq!(
+            device.state(),
+            FppaDeviceState::Failed
+        );
+
+        device
+            .transition_to(FppaDeviceState::ShuttingDown)
+            .unwrap();
+
+        device
+            .transition_to(FppaDeviceState::Shutdown)
+            .unwrap();
+
+        assert_eq!(
+            device.state(),
+            FppaDeviceState::Shutdown
+        );
+    }
+
+    #[test]
+    fn device_records_shutdown_failure() {
+        let mut device = FppaDevice::new();
+
+        device
+            .transition_to(FppaDeviceState::Initializing)
+            .unwrap();
+
+        device
+            .transition_to(FppaDeviceState::Ready)
+            .unwrap();
+
+        device
+            .transition_to(FppaDeviceState::ShuttingDown)
+            .unwrap();
+
+        device
+            .transition_to(FppaDeviceState::Failed)
+            .unwrap();
+
+        assert_eq!(
+            device.state(),
+            FppaDeviceState::Failed
+        );
+    }
+
+    #[test]
+    fn device_rejects_invalid_transitions_without_changing_state() {
+        let mut device = FppaDevice::new();
+
+        // Uninitialized -> Ready must be rejected.
         let result = device.transition_to(FppaDeviceState::Ready);
 
         assert!(matches!(
@@ -280,6 +356,63 @@ mod tests {
             device.state(),
             FppaDeviceState::Uninitialized
         );
+
+        // Failed -> Initializing must be rejected.
+        device
+            .transition_to(FppaDeviceState::Initializing)
+            .unwrap();
+
+        device
+            .transition_to(FppaDeviceState::Failed)
+            .unwrap();
+
+        let result = device.transition_to(FppaDeviceState::Initializing);
+
+        assert!(matches!(
+            result,
+            Err(FppaError::InvalidState(_))
+        ));
+
+        assert_eq!(
+            device.state(),
+            FppaDeviceState::Failed
+        );
+
+        // Shutdown -> Initializing must be rejected.
+        let mut shutdown_device = FppaDevice::new();
+
+        shutdown_device
+            .transition_to(FppaDeviceState::Initializing)
+            .unwrap();
+
+        shutdown_device
+            .transition_to(FppaDeviceState::Ready)
+            .unwrap();
+
+        shutdown_device
+            .transition_to(FppaDeviceState::ShuttingDown)
+            .unwrap();
+
+        shutdown_device
+            .transition_to(FppaDeviceState::Shutdown)
+            .unwrap();
+
+        let result =
+            shutdown_device.transition_to(FppaDeviceState::Initializing);
+
+        assert!(matches!(
+            result,
+            Err(FppaError::InvalidState(_))
+        ));
+
+        assert_eq!(
+            shutdown_device.state(),
+            FppaDeviceState::Shutdown
+        );
     }
-}
+
+    
+
+    
+
 
