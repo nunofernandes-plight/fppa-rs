@@ -1,516 +1,434 @@
-# FPPA (Field Programmable Photonic Array ) in Rust Project
-Rust userspace runtime for controlling FPPA (Field Programmable Photonic Array ) PCIe devices with VFIO, IOMMU, MMIO, and zero-copy DMA.
-
 # fppa-rs
+### Rust Userspace Infrastructure for Programmable Photonic Hardware
 
-**Rust userspace infrastructure for PCIe-attached programmable photonic hardware.**
+`fppa-rs` is an experimental Rust systems-software project exploring the development of a userspace runtime for programmable photonic hardware, with an initial architectural focus on PCIe device access.
 
-`fppa-rs` is an experimental systems-software project exploring how a Rust userspace runtime can interact with a programmable photonic integrated circuit (PIC) through a PCIe interface.
+The project investigates how established Linux mechanisms—including VFIO, IOMMU, DMA and memory-mapped I/O (MMIO)—can be organized into a safe, modular and reusable Rust infrastructure for controlling Field Programmable Photonic Arrays (FPPAs).
 
-The project focuses on the low-level boundary between **software-defined optical control and PCIe hardware**, with particular emphasis on:
-
-- VFIO-based userspace device access
-- IOMMU / IOMMUFD-based DMA isolation
-- PCIe BAR and MMIO register access
-- Zero-copy DMA memory
-- Lock-free producer/consumer rings
-- Hardware descriptors and ownership protocols
-- Interrupt and completion handling
-- Rust abstractions around unsafe hardware interfaces
-
-The project is currently in an **early architectural / experimental stage**.
+**Project status:** Early development / architectural foundation  
+**Package version:** `0.1.0`  
+**Initial release marker:** `v0.1.0-alpha.1`  
+**License:** Apache-2.0
 
 ---
 
-## Project Motivation
+## 1. Project Motivation
 
-The project originated from an investigation into **high-radix programmable optical switching** and the software architecture required to control large programmable photonic meshes.
+The project originated from an investigation into high-radix programmable optical switching and the software infrastructure needed to control large programmable photonic systems.
 
-At the photonic layer, programmable silicon-photonic systems can expose large numbers of controllable optical elements, such as Mach-Zehnder interferometers and their associated actuators. A software control plane therefore needs to translate high-level optical configurations into deterministic hardware operations.
+Programmable photonic integrated circuits can provide configurable optical functionality through networks of photonic elements, waveguides and control mechanisms. As these systems become increasingly complex, their operation requires more than the photonic hardware itself.
 
-That leads progressively down the software stack:
+They also require software capable of configuring, communicating with, monitoring and managing the underlying device.
 
-```text
-Optical Network
-      │
-      ▼
-SDN / Network Scheduler
-      │
-      ▼
-Photonic Topology / Configuration
-      │
-      ▼
-FPPA Control Runtime
-      │
-      ▼
-PCIe Device Interface
-      │
-      ├───────────────┐
-      ▼               ▼
-     MMIO            DMA
-      │               │
-      ▼               ▼
-   BAR Registers   DMA Ring
-          \         /
-           \       /
-            ▼     ▼
-             IOMMU
-               │
-               ▼
-              VFIO
-               │
-               ▼
-             PCIe
-               │
-               ▼
-          FPPA Hardware
-```
+This creates an important systems-engineering challenge:
 
-`fppa-rs` concentrates on this **software-to-hardware boundary**.
+**How can we build a reliable, efficient and maintainable software infrastructure between a host computer and programmable photonic hardware?**
+
+The `fppa-rs` project approaches this question from the host-side systems-programming perspective.
+
+Its initial direction is to investigate a PCIe-based device-access architecture, using Rust to establish clear abstractions around hardware resources, memory management and device interaction.
+
+The actual host interface and device-specific requirements remain subject to confirmation against authoritative hardware documentation.
 
 ---
 
-## Architecture
+## 2. Project Objectives
 
-The current architecture is intentionally divided into hardware access, memory management, and device-specific layers.
+The principal objectives are:
 
-```text
-src/
-├── main.rs
-│
-├── vfio/
-│   ├── mod.rs
-│   ├── device.rs
-│   ├── region.rs
-│   └── irq.rs
-│
-├── iommu/
-│   ├── mod.rs
-│   ├── legacy_vfio.rs
-│   └── iommufd.rs
-│
-├── dma/
-│   ├── mod.rs
-│   ├── allocation.rs
-│   ├── ring.rs
-│   └── descriptor.rs
-│
-├── mmio/
-│   ├── mod.rs
-│   └── bar.rs
-│
-└── hardware/
-    ├── mod.rs
-    └── fppa.rs
-```
+- Establish a modular Rust architecture for programmable photonic hardware infrastructure.
+- Investigate userspace PCIe device access through Linux VFIO.
+- Develop an abstraction for IOMMU-based device DMA address translation.
+- Establish the foundations for DMA memory management and transfer descriptors.
+- Develop PCIe BAR and MMIO abstractions.
+- Introduce an FPPA-specific hardware abstraction layer.
+- Encapsulate hardware-facing unsafe operations behind carefully designed interfaces.
+- Establish a foundation for future hardware integration, testing and performance evaluation.
 
-### Layer responsibilities
-
-#### `vfio/`
-
-Provides the userspace interface to the PCIe device through Linux VFIO mechanisms.
-
-Responsibilities include:
-
-- Device access
-- VFIO region discovery
-- PCIe device regions
-- Interrupt/event handling
-
-The VFIO layer should remain independent from the FPPA-specific device protocol.
+The long-term objective is to provide a reusable software infrastructure that can support the development of host-side control systems for programmable photonic devices.
 
 ---
 
-#### `iommu/`
+## 3. Proposed System Architecture
 
-Provides the abstraction between host memory and device-visible DMA addresses.
-
-Two implementation paths are planned:
+The architecture separates application-level photonic control from the operating-system and hardware-access mechanisms.
 
 ```text
-DmaMapper
-   │
-   ├── Legacy VFIO DMA mapping
-   │
-   └── IOMMUFD
+              Host Application
+                     |
+                     v
+             FPPA Control Layer
+                     |
+          +----------+----------+
+          |                     |
+          v                     v
+       MMIO                   DMA
+    Control Path           Data Path
+          |                     |
+          v                     v
+      PCIe BARs             DMA Memory
+          |                     |
+          |                  IOMMU
+          |                     |
+          +----------+----------+
+                     |
+                     v
+                    VFIO
+                     |
+                     v
+                PCIe Interface
+                     |
+                     v
+              FPPA Hardware
 ```
 
-A central design principle is maintaining the distinction between:
+This diagram represents the intended architecture, not a currently operational hardware implementation.
+
+The software is organized into several principal modules.
+
+### 3.1 VFIO — Userspace Device Access
+
+The `vfio/` module establishes the Linux-specific device-access abstraction.
+
+VFIO (Virtual Function I/O) provides mechanisms for userspace access to appropriately isolated devices.
+
+The intended responsibilities include:
+
+- Device access and ownership.
+- Device and region management.
+- PCIe region discovery.
+- Interrupt infrastructure.
+
+**Current implementation:** A Linux-gated `VfioDevice` abstraction owns a file descriptor through Rust's `OwnedFd` type.
+
+Device discovery, opening and operational VFIO management have not yet been implemented.
+
+### 3.2 IOMMU — Device Memory Address Translation
+
+The `iommu/` module establishes the architectural separation between host memory and device-visible DMA addresses.
+
+The project intends to investigate two Linux implementation paths:
+
+- Legacy VFIO container/group-based interfaces.
+- The newer IOMMUFD interface.
+
+An important distinction is maintained between:
 
 ```text
 CPU Virtual Address
-        ≠
+        !=
 Physical Address
-        ≠
-IOVA
+        !=
+I/O Virtual Address (IOVA)
 ```
 
-The device should consume an address explicitly established through the IOMMU mapping mechanism rather than assuming that a CPU pointer is a physical or DMA address.
+A device must use an address established through the appropriate DMA mapping mechanism. A CPU pointer must never simply be assumed to be a valid device-visible address.
+
+**Current implementation:** Module boundaries for IOMMUFD and legacy VFIO are present. Operational IOMMU contexts and DMA mappings remain future work.
+
+### 3.3 DMA — Direct Memory Access
+
+The `dma/` module establishes the software abstractions for managing DMA-related resources and transfer operations.
+
+The intended development includes:
+
+- DMA-capable memory allocation.
+- Transfer descriptors.
+- Ring-buffer management.
+- Host/device ownership protocols.
+- Synchronization and completion handling.
+
+The longer-term objective is to investigate zero-copy data movement where supported by the target hardware and its DMA interface.
+
+**Current implementation:** Allocation metadata, transfer descriptors and a bounded software-managed circular queue are present.
+
+These structures do not allocate DMA-capable memory, establish IOMMU mappings or submit hardware transfers.
+
+### 3.4 MMIO — Memory-Mapped I/O
+
+The `mmio/` module establishes the abstraction for PCIe Base Address Register (BAR) regions.
+
+The intended responsibilities include:
+
+- BAR discovery and mapping.
+- Register reads and writes.
+- Access-range validation.
+- Device control and status operations.
+
+**Current implementation:** `BarRegion` represents BAR metadata and validates access ranges.
+
+Actual BAR mapping and hardware register access have not yet been implemented.
+
+### 3.5 Hardware — FPPA Abstraction
+
+The `hardware/` module contains the device-specific abstraction.
+
+Its purpose is to separate FPPA-level operations from the lower-level PCIe, memory and operating-system mechanisms.
+
+The intended future responsibilities include:
+
+- Device initialization.
+- Hardware configuration.
+- Device status management.
+- DMA ring configuration.
+- Hardware-specific commands and operations.
+
+**Current implementation:** `FppaDeviceConfig`, `FppaDeviceState` and `FppaDevice` provide the initial configuration and lifecycle abstractions.
+
+Actual hardware initialization and control remain future work.
 
 ---
 
-#### `dma/`
+## 4. Why Rust?
 
-Contains the data-plane memory infrastructure.
+The original investigation considered C++20 and Rust for low-level interaction with programmable photonic hardware.
 
-Responsibilities include:
+Both languages provide powerful systems-programming capabilities. Rust offers an especially useful approach to managing resources and lifetimes around hardware-facing operations.
 
-- DMA allocation
-- DMA descriptors
-- Ring-buffer management
-- Producer/consumer ownership
-- DMA synchronization
+The project aims to use Rust's ownership model to make resource management explicit and to constrain unsafe operations to small, well-defined boundaries.
 
-The intended model is a zero-copy path in which data is written directly into DMA-capable memory rather than copied through intermediate buffers.
-
----
-
-#### `mmio/`
-
-Provides the register-access abstraction for PCIe BAR regions.
-
-The layer is responsible for:
-
-- BAR mappings
-- Volatile register reads
-- Volatile register writes
-- Register-level access semantics
-
-Device-specific register meanings should remain outside the generic MMIO implementation.
-
----
-
-#### `hardware/`
-
-Contains the FPPA-specific hardware abstraction.
-
-This layer translates low-level mechanisms such as:
+The intended programming model is:
 
 ```text
-BAR offsets
-DMA descriptors
-doorbells
-interrupts
-status registers
+             Application
+                  |
+                  v
+              Safe Rust
+                  |
+                  v
+       Encapsulated Unsafe Boundary
+                  |
+                  v
+        Operating-System Interfaces
+                  |
+                  v
+          PCIe / Memory / DMA
+                  |
+                  v
+            FPPA Hardware
 ```
 
-into higher-level FPPA operations.
+Hardware-facing software inevitably requires careful consideration of unsafe operations.
 
-The goal is that application code does not need to know that a particular operation corresponds to a specific BAR offset.
+The goal is not to eliminate `unsafe`, but to isolate, document and validate it.
+
+Each hardware-facing operation must account for:
+
+1. **Pointer validity:** Why is the memory address valid?
+2. **Ownership:** Who owns the resource?
+3. **Lifetime:** How long may the device access it?
+4. **Address space:** Is the address a CPU virtual address, physical address or IOVA?
+5. **Synchronization:** What prevents unsafe CPU/device access conflicts?
+
+These principles will guide the implementation as the project progresses towards real hardware integration.
 
 ---
 
-## PCIe Control and DMA Model
+## 5. Current Repository Structure
 
-The project separates the two principal hardware interaction paths.
-
-### Control plane — MMIO
+The current repository is organized as follows:
 
 ```text
-Rust Runtime
-     │
-     ▼
- VFIO Region
-     │
-     ▼
- PCIe BAR
-     │
-     ▼
-Control / Status Registers
+fppa-rs/
+|
++-- Cargo.toml
++-- Cargo.lock
+|
++-- src/
+    |
+    +-- main.rs
+    +-- lib.rs
+    +-- error.rs
+    |
+    +-- vfio/
+    |   +-- mod.rs
+    |   +-- device.rs
+    |   +-- region.rs
+    |   +-- irq.rs
+    |
+    +-- iommu/
+    |   +-- mod.rs
+    |   +-- iommufd.rs
+    |   +-- legacy_vfio.rs
+    |
+    +-- dma/
+    |   +-- mod.rs
+    |   +-- allocation.rs
+    |   +-- descriptor.rs
+    |   +-- ring.rs
+    |
+    +-- mmio/
+    |   +-- mod.rs
+    |   +-- bar.rs
+    |
+    +-- hardware/
+        +-- mod.rs
+        +-- fppa.rs
 ```
 
-This path is intended for operations such as:
+The `lib.rs` file exposes the reusable library modules, while `main.rs` currently provides a minimal executable entry point.
 
-- device configuration
-- status polling
-- control commands
-- ring configuration
-- doorbell notifications
+The common error model is defined in `error.rs`, using `FppaError` and `FppaResult` for consistent error reporting.
 
 ---
 
-### Data plane — DMA
+## 6. Development Status
 
-```text
-Rust Runtime
-     │
-     ▼
-DMA-capable memory
-     │
-     ▼
-IOMMU
-     │
-     ▼
-IOVA
-     │
-     ▼
-PCIe DMA
-     │
-     ▼
-FPPA Device
-```
+The project is currently in its early architectural and experimental stage.
 
-The ring-buffer design is intended to minimize unnecessary data movement while maintaining explicit ownership and synchronization between the host and device.
+The following foundations have been introduced:
 
----
+| Component | Current status |
+|---|---|
+| Rust project and library structure | Implemented |
+| Common error model | Implemented |
+| VFIO device-handle abstraction | Initial implementation |
+| IOMMUFD module structure | Initial scaffolding |
+| Legacy VFIO module structure | Initial scaffolding |
+| DMA allocation metadata | Implemented |
+| DMA transfer descriptors | Implemented |
+| Software DMA ring | Implemented |
+| PCIe BAR metadata and range validation | Implemented |
+| FPPA configuration and lifecycle state | Initial implementation |
+| Actual PCIe device access | Not implemented |
+| Actual IOMMU mapping | Not implemented |
+| DMA memory allocation and transfers | Not implemented |
+| BAR mapping and register access | Not implemented |
+| FPPA hardware initialization | Not implemented |
+| Physical hardware validation | Not performed |
 
-## Memory Safety Model
-
-Hardware-facing Rust inevitably contains `unsafe` code.
-
-The goal of `fppa-rs` is therefore **not to eliminate `unsafe`**, but to contain and document it.
-
-Every hardware-facing unsafe boundary should answer five questions:
-
-```text
-1. Pointer validity
-   └── Why is this address valid?
-
-2. Ownership
-   └── Who owns the memory?
-
-3. Lifetime
-   └── How long may the device access it?
-
-4. Address space
-   └── CPU virtual address, physical address, or IOVA?
-
-5. Synchronization
-   └── What prevents CPU/device races?
-```
-
-This is a core engineering principle of the project.
+The existing abstractions and tests provide a starting point for further development. They do not constitute a validated PCIe driver or an operational FPPA control runtime.
 
 ---
 
-## MMIO and Memory Ordering
+## 7. Development Roadmap
 
-The project distinguishes between several concepts that are sometimes incorrectly combined in low-level examples:
+Development will proceed incrementally, with each stage establishing the necessary interfaces and invariants before moving to the next hardware-facing layer.
 
-```text
-Compiler ordering
-        │
-        ▼
-CPU memory ordering
-        │
-        ▼
-MMIO access semantics
-        │
-        ▼
-PCIe transaction ordering
-        │
-        ▼
-Device-specific ordering requirements
-```
+### Phase 1 — Software Foundation
 
-Rust's volatile operations are used to express externally observable MMIO accesses.
+- [x] Establish Rust project structure.
+- [x] Define module boundaries.
+- [x] Introduce common error handling.
+- [x] Establish initial device configuration and lifecycle abstractions.
+- [x] Introduce initial unit tests.
 
-Memory fences are treated separately as synchronization primitives and are not assumed to automatically establish every required PCIe or device-level ordering guarantee.
+### Phase 2 — PCIe and VFIO
 
-The final implementation will follow the ordering requirements of the target hardware and Linux interface rather than relying on assumptions from the initial prototype.
-
----
-
-## DMA Ring Architecture
-
-The intended ring-buffer model is:
-
-```text
-                 ┌─────────────────────────┐
-                 │       DMA Ring          │
-                 │                         │
-                 │ [D0][D1][D2][D3] ...    │
-                 │                         │
-                 └─────────────────────────┘
-                     ▲               ▲
-                     │               │
-                   HEAD            TAIL
-                     │               │
-                   Host            Device
-```
-
-Descriptors will explicitly represent ownership and lifecycle.
-
-Conceptually:
-
-```text
-HOST_OWNED
-    │
-    ▼
-READY
-    │
-    ▼
-DEVICE_OWNED
-    │
-    ▼
-COMPLETE
-    │
-    ▼
-HOST_OWNED
-```
-
-The exact protocol will ultimately be defined by the target hardware interface.
-
----
-
-## Why Rust?
-
-The original project investigation compared C++20 and Rust for direct PCIe hardware interaction.
-
-C++ offers mature systems-programming facilities and very direct control over hardware resources.
-
-Rust adds another useful property: the ability to place strong ownership and lifetime constraints around the unsafe portions of the implementation.
-
-The intended model is therefore:
-
-```text
-Safe Rust
-   │
-   ▼
-Small, reviewed unsafe boundary
-   │
-   ▼
-VFIO / IOMMU / MMIO / DMA
-   │
-   ▼
-Hardware
-```
-
-Rather than allowing raw pointers and hardware addresses to propagate throughout the application, `fppa-rs` aims to encapsulate those mechanisms behind explicit abstractions.
-
----
-
-## Development Philosophy
-
-`fppa-rs` is being developed incrementally.
-
-Each architectural layer should be introduced through a small, reviewable change rather than one large hardware-access implementation.
-
-Planned progression:
-
-```text
-v0.1.0-alpha.1
-      │
-      ▼
-Project architecture
-      │
-      ▼
-VFIO foundation
-      │
-      ▼
-BAR / MMIO abstraction
-      │
-      ▼
-IOMMU abstraction
-      │
-      ▼
-DMA allocation
-      │
-      ▼
-DMA descriptors
-      │
-      ▼
-DMA ring
-      │
-      ▼
-IRQ / completion handling
-      │
-      ▼
-FPPA hardware abstraction
-```
-
-Each stage should establish explicit invariants before the next hardware-facing layer is added.
-
----
-
-## Current Status
-
-**Version:** `v0.1.0-alpha.1`
-
-**Status:** Early development / architecture phase
-
-The current release establishes the initial project baseline.
-
-The implementation is **not yet a production hardware driver** and should not be interpreted as validated against an actual iPronics FPPA PCIe device.
-
-The project currently serves as an engineering framework for developing and validating the required userspace PCIe, IOMMU, MMIO, and DMA abstractions.
-
----
-
-## Roadmap
-
-### Phase 1 — Foundation
-
-- [ ] Rust project structure
-- [ ] Module boundaries
-- [ ] Error model
-- [ ] Basic testing infrastructure
-- [ ] Documentation of hardware assumptions
-
-### Phase 2 — PCIe / VFIO
-
-- [ ] VFIO container handling
-- [ ] VFIO group/device handling
-- [ ] PCI configuration access
-- [ ] Region discovery
-- [ ] BAR mapping
-- [ ] IRQ infrastructure
+- [ ] Investigate the target device-access interface.
+- [ ] Implement VFIO device acquisition.
+- [ ] Implement device and region discovery.
+- [ ] Develop PCIe BAR mapping.
+- [ ] Establish interrupt handling.
 
 ### Phase 3 — IOMMU
 
-- [ ] DMA mapping abstraction
-- [ ] Legacy VFIO implementation
-- [ ] IOMMUFD implementation
-- [ ] IOVA management
-- [ ] Mapping/unmapping lifecycle
+- [ ] Define the DMA mapping abstraction.
+- [ ] Implement legacy VFIO mapping support.
+- [ ] Investigate and implement IOMMUFD support.
+- [ ] Establish IOVA management.
+- [ ] Implement mapping and unmapping lifecycles.
 
-### Phase 4 — DMA
+### Phase 4 — DMA Infrastructure
 
-- [ ] DMA allocation
-- [ ] Descriptor definitions
-- [ ] Ring-buffer implementation
-- [ ] Ownership protocol
-- [ ] Memory-ordering model
-- [ ] Completion handling
+- [ ] Implement DMA-capable memory allocation.
+- [ ] Define hardware-compatible descriptors.
+- [ ] Develop the DMA ring implementation.
+- [ ] Establish host/device ownership protocols.
+- [ ] Implement synchronization and completion handling.
 
-### Phase 5 — FPPA Hardware Layer
+### Phase 5 — FPPA Hardware Abstraction
 
-- [ ] FPPA register map
-- [ ] Device initialization
-- [ ] Ring configuration
-- [ ] Doorbell mechanism
-- [ ] Device status
-- [ ] Hardware-specific command model
+- [ ] Establish the device resource-ownership model.
+- [ ] Define the initialization interface.
+- [ ] Implement device-specific initialization.
+- [ ] Develop the hardware command and status model.
+- [ ] Integrate DMA and MMIO operations.
 
-### Phase 6 — Validation
+### Phase 6 — Testing and Hardware Integration
 
-- [ ] Unit tests
-- [ ] Mock PCIe/MMIO environment
-- [ ] DMA/ring stress testing
-- [ ] Error-path testing
-- [ ] Hardware-in-the-loop validation
-- [ ] Performance characterization
+- [ ] Expand unit and integration testing.
+- [ ] Develop a mock hardware environment.
+- [ ] Test DMA and ring-buffer behavior.
+- [ ] Validate error handling and resource cleanup.
+- [ ] Perform hardware-in-the-loop testing.
+- [ ] Evaluate performance and reliability.
+
+The precise implementation sequence will depend on the target hardware documentation and the available Linux device-access mechanisms.
 
 ---
 
-## Project Status and Scope
+## 8. Hardware Documentation and Validation
 
-This repository is an **experimental systems-software project**.
+An important next step is to establish the actual hardware interface and obtain authoritative technical documentation for the target programmable photonic platform.
 
-Hardware register layouts, DMA descriptor formats, timing requirements, interrupt behavior, and device-specific protocols must be treated as hardware-contract assumptions until verified against authoritative device documentation or an actual test platform.
+The following details must be confirmed before implementing device-specific operations:
 
-No claim is made here that the current abstractions represent the proprietary implementation of any particular commercial FPPA device.
+- Host interface and device-access mechanism.
+- PCIe identification and configuration, if applicable.
+- BAR layout and register definitions.
+- DMA capabilities and descriptor formats.
+- Interrupt and completion mechanisms.
+- Device initialization and configuration procedures.
+- Hardware-specific timing and synchronization requirements.
+
+Until these details are established, hardware-specific register layouts, DMA protocols and operational behavior will remain explicitly unverified.
+
+The project does not claim to reproduce or document the proprietary internal implementation of any commercial FPPA platform.
+
+---
+
+## 9. Development Environment and Testing
+
+The project is being developed incrementally using Rust and Cargo.
+
+Development of the hardware-independent software abstractions can proceed on Windows. Linux will be required for implementation and testing of Linux-specific VFIO and IOMMU functionality.
+
+The intended validation approach includes:
+
+```bash
+cargo check
+cargo test
+```
+
+These commands validate compilation and software tests; they do not establish that the software can communicate with physical photonic hardware.
+
+Linux-specific testing and eventual hardware integration will be introduced as the relevant interfaces become available.
+
+---
+
+## 10. Project Vision
+
+`fppa-rs` is an exploration of the systems-software infrastructure required to connect modern programming languages and programmable photonic hardware.
+
+The project brings together several important areas of engineering:
+
+- Programmable photonics.
+- PCIe device interfaces.
+- Linux userspace device access.
+- IOMMU and DMA memory management.
+- Memory-mapped hardware control.
+- Rust systems programming.
+
+The longer-term ambition is to develop a modular and reusable foundation for host-side interaction with programmable photonic devices.
+
+The project will document its progress through incremental implementation milestones, architectural explanations and technical publications.
 
 ---
 
 ## License
 
-*License to be defined.*
+This project is licensed under the **Apache License, Version 2.0**. See the `LICENSE` file for details.
 
----
+## Repository
 
-## Origin
+[https://github.com/nunofernandes-plight/fppa-rs](https://github.com/nunofernandes-plight/fppa-rs)
 
-The project began as an exploration of high-radix optical circuit switching and programmable photonic architectures, progressing from optical-network concepts into the software/hardware interface required to control photonic hardware over PCIe.
+## Project Origin
 
-`fppa-rs` is the continuation of that investigation at the systems-programming layer.
+`fppa-rs` began as an investigation into high-radix optical circuit switching and programmable photonic architectures.
+
+It has since evolved into an exploration of the software infrastructure needed to manage and control programmable photonic hardware from a host computer.
+
+**Building the software foundations for programmable photonics, one layer at a time.**
+
