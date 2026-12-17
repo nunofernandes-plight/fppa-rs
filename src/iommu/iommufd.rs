@@ -1,5 +1,7 @@
- //! Linux iommufd interface abstractions for I/O address-space management.
 
+//! Linux iommufd interface abstractions for I/O address-space management.
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use crate::error::{FppaError, FppaResult};
 
 #[cfg(target_os = "linux")]
@@ -184,3 +186,5 @@ impl Drop for IoAddressSpace<'_> {
 unsafe extern "C" {
     fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
 }
+
+
